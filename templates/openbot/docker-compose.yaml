@@ -1,0 +1,59 @@
+# OpenBot self-hosted server.
+#
+# OpenBot needs a seccomp profile (Docker's default profile plus unrestricted
+# clone/unshare so Electron user namespaces work). The `seccomp` service below
+# fetches the profile of the pinned release, verifies it, writes it to
+# ./seccomp/seccomp.json, and exits. The `openbot` container starts only after
+# that, and Docker applies the profile when it creates the container.
+#
+# Coolify Services run docker compose on the server itself, so this relative
+# path is all that is needed. Nothing to install on the host.
+services:
+  seccomp:
+    # One-shot helper: it exits after writing the profile.
+    image: curlimages/curl:8.23.0
+    restart: "no"
+    # The bind mount folder is owned by root; the curl image runs as a normal
+    # user by default and could not write the profile there.
+    user: "0:0"
+    volumes:
+      - ./seccomp:/out
+    command: >
+      sh -c 'set -eu;
+      curl -fsSL --retry 3 -o /tmp/seccomp.json
+      https://raw.githubusercontent.com/nightly-labs/openbot/v${OPENBOT_VERSION:-0.87.0}/docker/seccomp.json;
+      echo "665289e6a1c41045f55166d0b01993c929f71df78e3a3b264f3252bb8e0b3d9e  /tmp/seccomp.json" | sha256sum -c -;
+      cp /tmp/seccomp.json /out/seccomp.json.new;
+      mv /out/seccomp.json.new /out/seccomp.json'
+
+  openbot:
+    image: ghcr.io/nightly-labs/openbot:${OPENBOT_VERSION:-0.87.0}
+    restart: unless-stopped
+    depends_on:
+      seccomp:
+        condition: service_completed_successfully
+    security_opt:
+      - seccomp=./seccomp/seccomp.json
+      - no-new-privileges:true
+    # Chromium uses shared memory; the Docker default of 64 MB is too small.
+    shm_size: 1g
+    # OpenBot stops its agents and closes its databases before it exits.
+    stop_grace_period: 60s
+    volumes:
+      - openbot-data:/data
+    labels:
+      com.centurylinklabs.watchtower.enable: "true"
+
+  watchtower:
+    image: nickfedor/watchtower
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    command:
+      - --schedule
+      - "0 0 0 * * *"
+      - --label-enable
+      - --cleanup
+    restart: unless-stopped
+
+volumes:
+  openbot-data:

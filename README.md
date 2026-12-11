@@ -12,6 +12,7 @@ deployment-specific documentation.
 | -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
 | [Grafana LGTM](./templates/grafana-lgtm/)                | All-in-one Grafana, Loki, Tempo, Prometheus, Pyroscope, and OpenTelemetry Collector stack for development and testing.                 |
 | [GhanaPostGPS REST API](./templates/ghanapostgps-api/)   | REST API wrapper for Ghana's official digital addressing system, converting between GhanaPostGPS addresses and geographic coordinates. |
+| [OpenBot](./templates/openbot/)                          | Self-hosted OpenBot server for AI agents, reached from the OpenBot app with no public port.                                            |
 | [Telegram Bot API server](./templates/telegram-bot-api/) | Run a local Telegram Bot API server behind Coolify's Traefik proxy.                                                                    |
 
 ## Using a template
