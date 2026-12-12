@@ -17,9 +17,11 @@ OpenBot is made by [Nightly Labs](https://openbot.run/). The image publishes **n
 ## Deploy with Coolify
 
 1. Create a **Docker Compose** service in Coolify and paste [`docker-compose.yaml`](./docker-compose.yaml). Leave **Domains** empty: the container serves no web page, and there is no Advanced or Custom Docker Options step.
-2. Deploy. A short-lived `seccomp` container downloads the profile of the pinned release, checks its SHA-256, writes `seccomp/seccomp.json` in the service folder, and exits. OpenBot starts after it, with the profile applied.
+2. Deploy. A short-lived `seccomp` container finds the latest OpenBot release, downloads its profile, writes `seccomp/seccomp.json` in the service folder, and exits. OpenBot starts after it, with the profile applied. A second helper, `seccomp-updater`, then re-checks the latest release every 15 minutes and replaces the profile only when it changed, so the file always matches the release the image tracks.
 
-   The `seccomp` container showing **Exited** after the deploy is normal: it is a one-shot helper, not a long-running service. Coolify paints any non-running container red.
+   The `seccomp` container showing **Exited** after the deploy is normal: it is a one-shot helper, not a long-running service. Coolify paints any non-running container red. The `seccomp-updater` container keeps running and covers the profile.
+
+   There is no version to pin and no checksum to copy: the image uses the `latest` tag, the helpers resolve the latest release themselves, and the downloaded profile's SHA-256 is printed in the helper logs. Nothing in this template needs editing when upstream releases a new version.
 3. Sign the server in. Open the service **Terminal** in Coolify, pick the `openbot` container, and run:
 
    ```sh
@@ -31,7 +33,7 @@ OpenBot is made by [Nightly Labs](https://openbot.run/). The image publishes **n
 
 To connect the phone app, run `openbot mobile-connect` in the container terminal and scan the code with the app.
 
-Each deploy reruns the `seccomp` helper and rewrites the profile, so `raw.githubusercontent.com` has to be reachable from the server. The profile is read when the OpenBot container is created, so a changed profile takes effect on the same deploy.
+Each deploy reruns the `seccomp` helper, and `seccomp-updater` keeps checking afterwards, so `github.com` and `raw.githubusercontent.com` have to be reachable from the server. The profile is read when the OpenBot container is created, so a changed profile takes effect the next time the container is recreated (a redeploy, or Watchtower's nightly update).
 
 ## Persistence and health
 
@@ -41,11 +43,7 @@ Each deploy reruns the `seccomp` helper and rewrites the profile, so `raw.github
 
 ## Configuration
 
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `OPENBOT_VERSION` | `0.87.0` | Image tag, and the release tag of the seccomp profile. Pin a release so upgrades happen when you choose. |
-
-The SHA-256 in the `seccomp` helper is the checksum of the 0.87.0 profile. When you change `OPENBOT_VERSION`, update that checksum too, or the deploy stops at the checksum check.
+No variables are required. The image tracks `latest` and updates itself, see [Upgrades](#upgrades). If you would rather choose your own update moment, set the image tag yourself (for example `ghcr.io/nightly-labs/openbot:0.88.0`) and delete the `seccomp-updater` service: Watchtower then only follows that exact tag, and the one-shot `seccomp` helper still fetches the latest release's profile, which may no longer match your pinned image.
 
 Other options from the upstream image apply as environment variables, for example `OPENBOT_DISPLAY_SIZE=1920x1080` for larger agent screens. Do not add a public port: the only optional port, `OPENBOT_SETUP_PAGE_PORT`, signs in a signed-out server over HTTP and must stay behind a password-protected proxy.
 
@@ -58,19 +56,22 @@ If you share the host with other Coolify services, cap the container with `mem_l
 - **Terminal access.** `openbot login`, `openbot status`, `openbot mobile-connect`, `openbot logout` and `openbot name` run inside the container. Coolify's service terminal covers this.
 - **Redeploys.** A Coolify redeploy recreates the container with the same named volume. Deleting the Coolify resource leaves the volume on the host, but a new resource gets a new volume name, so copy your data first.
 - **Host networking is optional.** On a LAN or Tailscale tailnet, connections can be slow through the bridge network. Adding `network_mode: host` usually fixes that, but it removes the network isolation of the container. Use it only on a host where you trust the other programs.
-- **Watchtower and the Docker socket.** The bundled Watchtower service mounts `/var/run/docker.sock`, which gives it root-level control of the host. It only acts on containers labeled `com.centurylinklabs.watchtower.enable=true`, runs daily at midnight, and removes superseded images after an update. The pinned `OPENBOT_VERSION` tag normally leaves it with nothing to do.
+- **Watchtower and the Docker socket.** The bundled Watchtower service mounts `/var/run/docker.sock`, which gives it root-level control of the host. It only acts on containers labeled `com.centurylinklabs.watchtower.enable=true`, runs daily at midnight, and removes superseded images after an update. Because the image tag is `latest`, Watchtower is what actually delivers new OpenBot releases.
 
 ## Upgrades
 
-OpenBot does not update itself in a container: a new image replaces it.
+Upgrades are automatic. Nothing to edit, nothing to redeploy, nothing to do from a particular computer:
 
-The template includes the repository's standard Watchtower service, which checks labeled images daily at midnight. The image tag is pinned, so in normal operation Watchtower finds no new image and changes nothing. It must not jump releases on its own: the `seccomp` profile is downloaded for one release, and a newer image can expect a newer profile. Upgrade through a Coolify redeploy instead, so the helper fetches the matching profile.
+1. Upstream publishes a new release. The `seccomp-updater` helper notices within 15 minutes and, if the release changed the seccomp profile, replaces `seccomp/seccomp.json` with the new one. Its log line reads `seccomp updated for vX.Y.Z`.
+2. At midnight Watchtower compares the digest of `ghcr.io/nightly-labs/openbot:latest`, pulls the new image, and recreates the `openbot` container. Docker reads the profile file at creation time, so the new container starts with the new release's profile already on disk.
+3. The volume is untouched, so agents, chats and sign-ins survive the swap. Check `openbot status` in the container terminal if you want to confirm the version moved.
 
-1. Set `OPENBOT_VERSION` to a newer release (see the [releases](https://github.com/nightly-labs/openbot/releases)) and update the SHA-256 in the `seccomp` helper for that release.
-2. Back up the volume first, see below.
-3. Redeploy. The helper fetches the matching profile, then OpenBot starts. Check `openbot status` in the container terminal and the deployment logs.
+Two honest caveats:
 
-Do not go back to an older tag: a newer OpenBot migrates its database and an older one cannot open it. To roll back, restore a compatible backup instead.
+- **Race window.** If a release lands in the few minutes before midnight and it changed the profile, Watchtower can recreate the container with the previous profile. In practice the profile has been byte-identical across releases (the `0.87.0`, `0.88.0` and `main` copies all hash to the same SHA-256 as of this writing). If OpenBot fails to start after an update, redeploy once from Coolify: the `seccomp` helper refetches the profile and the container starts with it.
+- **No automatic downgrade.** A newer OpenBot migrates its database and an older one cannot open it, so Watchtower only ever moves forward. To roll back, restore a compatible backup instead.
+
+The trade-off for never touching this again: `latest` means upstream releases reach your server unreviewed at midnight. Keep a volume backup (see below) and you can always restore.
 
 ## Backup and restore
 
@@ -96,7 +97,7 @@ To restore, stop OpenBot, put the archive back into an empty volume, and start i
 
 ## Troubleshooting
 
-- **The `seccomp` container is red or exited.** Open its logs. `Exited` alone is expected after a successful deploy. A non-zero exit means the checksum does not match the pinned release, or the server cannot reach `raw.githubusercontent.com`.
+- **The `seccomp` container is red or exited.** Open its logs. `Exited` alone is expected after a successful deploy. A non-zero exit means the server cannot reach `github.com` or `raw.githubusercontent.com`, or the downloaded file is not a seccomp profile. The `seccomp-updater` log shows the same failures as `seccomp check failed, will retry` and keeps retrying every 15 minutes.
 - **The container stops with a message about user namespaces.** The profile was not applied. Check `awk '/Seccomp/{print}' /proc/self/status` in the container terminal: `2` means a filter is active, `0` means it is not. Also check that the host's AppArmor rules allow user namespaces.
 - **The server does not appear in the app.** The server is not signed in: run `openbot login` inside the container and use the same account as the app.
 - **Agents wait for memory.** `openbot status` shows the ceiling and the level. Give the host more memory or run fewer turns at once.

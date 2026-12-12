@@ -1,10 +1,27 @@
-# OpenBot self-hosted server.
+# OpenBot self-hosted server, auto-updating.
+#
+# The image tracks `latest`, so Watchtower (below) already does the real
+# update: every midnight it compares the digest of `latest` and recreates
+# this container when upstream publishes a new release. No version edits,
+# no redeploys from a phone.
 #
 # OpenBot needs a seccomp profile (Docker's default profile plus unrestricted
-# clone/unshare so Electron user namespaces work). The `seccomp` service below
-# fetches the profile of the pinned release, verifies it, writes it to
-# ./seccomp/seccomp.json, and exits. The `openbot` container starts only after
-# that, and Docker applies the profile when it creates the container.
+# clone/unshare so Electron user namespaces work), and Docker reads that
+# profile from the host when it creates the container. So the profile has
+# to track the image on its own:
+#
+# - `seccomp` (one-shot) fetches the profile of the latest release before
+#   OpenBot first starts. OpenBot depends on it completing.
+# - `seccomp-updater` then re-checks the latest release every 15 minutes
+#   and replaces the profile file only when it changed. Watchtower runs at
+#   midnight, hours after a new profile would have landed, so a recreated
+#   container is created with the profile of the release it just pulled.
+#
+# There is deliberately no pinned checksum and no OPENBOT_VERSION: both
+# would break the moment upstream changes the profile, and would put the
+# manual bump-and-rehash chore back on you. Downloads come over HTTPS from
+# the upstream repo, the fetched profile must look like a seccomp profile,
+# and its SHA-256 is printed in the helper logs for the record.
 #
 # Coolify Services run docker compose on the server itself, so this relative
 # path is all that is needed. Nothing to install on the host.
@@ -20,14 +37,51 @@ services:
       - ./seccomp:/out
     command: >
       sh -c 'set -eu;
+      TAG=$(curl -fsSI https://github.com/nightly-labs/openbot/releases/latest
+      | sed -n "s|.*location: https://github.com/nightly-labs/openbot/releases/tag/||p"
+      | tr -d "\r\n");
+      test -n "$TAG";
+      echo "latest release: $TAG";
       curl -fsSL --retry 3 -o /tmp/seccomp.json
-      https://raw.githubusercontent.com/nightly-labs/openbot/v${OPENBOT_VERSION:-0.87.0}/docker/seccomp.json;
-      echo "665289e6a1c41045f55166d0b01993c929f71df78e3a3b264f3252bb8e0b3d9e  /tmp/seccomp.json" | sha256sum -c -;
+      https://raw.githubusercontent.com/nightly-labs/openbot/$TAG/docker/seccomp.json;
+      grep -q "\"defaultAction\"" /tmp/seccomp.json;
+      sha256sum /tmp/seccomp.json;
       cp /tmp/seccomp.json /out/seccomp.json.new;
       mv /out/seccomp.json.new /out/seccomp.json'
 
+  seccomp-updater:
+    # Keeps ./seccomp/seccomp.json in step with the latest release so the
+    # profile Watchtower's recreated container inherits is never stale.
+    image: curlimages/curl:8.23.0
+    restart: unless-stopped
+    user: "0:0"
+    volumes:
+      - ./seccomp:/out
+    command: >
+      sh -c 'while true; do
+      TAG=$(curl -fsSI https://github.com/nightly-labs/openbot/releases/latest
+      2>/dev/null
+      | sed -n "s|.*location: https://github.com/nightly-labs/openbot/releases/tag/||p"
+      | tr -d "\r\n");
+      if [ -n "$TAG" ]
+      && curl -fsSL --retry 3 -o /tmp/seccomp.json
+      https://raw.githubusercontent.com/nightly-labs/openbot/$TAG/docker/seccomp.json
+      && grep -q "\"defaultAction\"" /tmp/seccomp.json; then
+      if cmp -s /tmp/seccomp.json /out/seccomp.json; then
+      echo "$(date -u +%FT%TZ) seccomp current for $TAG";
+      else
+      cp /tmp/seccomp.json /out/seccomp.json.new
+      && mv /out/seccomp.json.new /out/seccomp.json
+      && echo "$(date -u +%FT%TZ) seccomp updated for $TAG: $(sha256sum /out/seccomp.json)";
+      fi;
+      else
+      echo "$(date -u +%FT%TZ) seccomp check failed, will retry";
+      fi;
+      sleep 900;
+      done'
+
   openbot:
-    image: ghcr.io/nightly-labs/openbot:${OPENBOT_VERSION:-0.87.0}
+    image: ghcr.io/nightly-labs/openbot:latest
     restart: unless-stopped
     depends_on:
       seccomp:
