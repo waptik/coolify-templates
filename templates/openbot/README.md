@@ -16,8 +16,9 @@ OpenBot is made by [Nightly Labs](https://openbot.run/). The image publishes **n
 
 ## Deploy with Coolify
 
-1. Create a **Docker Compose** service in Coolify and paste [`docker-compose.yaml`](./docker-compose.yaml). Leave **Domains** empty: the container serves no web page, and there is no Advanced or Custom Docker Options step.
-2. Deploy. A short-lived `seccomp` container finds the latest OpenBot release, downloads its profile, writes `seccomp/seccomp.json` in the service folder, and exits. OpenBot starts after it, with the profile applied. A second helper, `seccomp-updater`, then re-checks the latest release every 15 minutes and replaces the profile only when it changed, so the file always matches the release the image tracks.
+1. Create a **Docker Compose** service in Coolify. Leave **Domains** empty: the container serves no web page, and there is no Advanced or Custom Docker Options step.
+2. **First deploy only, for pasted Services:** paste [`docker-compose.bootstrap.yaml`](./docker-compose.bootstrap.yaml) instead and deploy once. Coolify Services create containers in parallel rather than waiting for the `depends_on` helper, and Docker reads the seccomp profile from the host file when it creates the OpenBot container, so on a first deploy that file must exist beforehand. The bootstrap contains only the `seccomp` helper: it finds the latest OpenBot release, downloads its profile, writes `seccomp/seccomp.json` in the service folder, and exits. (Git-based Applications run the file with standard Compose, which honours `depends_on`, and can deploy the full file directly.)
+3. Paste [`docker-compose.yaml`](./docker-compose.yaml) (full file) and deploy again. The `seccomp` helper reruns, refreshes the profile, and OpenBot starts with it applied. A second helper, `seccomp-updater`, then re-checks the latest release every 15 minutes and replaces the profile only when it changed, so the file always matches the release the image tracks.
 
    The `seccomp` container showing **Exited** after the deploy is normal: it is a one-shot helper, not a long-running service. Coolify paints any non-running container red. The `seccomp-updater` container keeps running and covers the profile.
 

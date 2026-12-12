@@ -35,15 +35,12 @@ services:
     user: "0:0"
     volumes:
       - ./seccomp:/out
-    command: >
+    command: |
       sh -c 'set -eu;
-      TAG=$(curl -fsSI https://github.com/nightly-labs/openbot/releases/latest
-      | sed -n "s|.*location: https://github.com/nightly-labs/openbot/releases/tag/||p"
-      | tr -d "\r\n");
-      test -n "$TAG";
-      echo "latest release: $TAG";
-      curl -fsSL --retry 3 -o /tmp/seccomp.json
-      https://raw.githubusercontent.com/nightly-labs/openbot/$TAG/docker/seccomp.json;
+      TAG=$(curl -fsSI https://github.com/nightly-labs/openbot/releases/latest | sed -n "s|.*location: https://github.com/nightly-labs/openbot/releases/tag/||p" | tr -d "\r\n");
+      test -n "$$TAG";
+      echo "latest release $$TAG";
+      curl -fsSL --retry 3 -o /tmp/seccomp.json https://raw.githubusercontent.com/nightly-labs/openbot/$$TAG/docker/seccomp.json;
       grep -q "\"defaultAction\"" /tmp/seccomp.json;
       sha256sum /tmp/seccomp.json;
       cp /tmp/seccomp.json /out/seccomp.json.new;
@@ -57,22 +54,14 @@ services:
     user: "0:0"
     volumes:
       - ./seccomp:/out
-    command: >
+    command: |
       sh -c 'while true; do
-      TAG=$(curl -fsSI https://github.com/nightly-labs/openbot/releases/latest
-      2>/dev/null
-      | sed -n "s|.*location: https://github.com/nightly-labs/openbot/releases/tag/||p"
-      | tr -d "\r\n");
-      if [ -n "$TAG" ]
-      && curl -fsSL --retry 3 -o /tmp/seccomp.json
-      https://raw.githubusercontent.com/nightly-labs/openbot/$TAG/docker/seccomp.json
-      && grep -q "\"defaultAction\"" /tmp/seccomp.json; then
+      TAG=$(curl -fsSI https://github.com/nightly-labs/openbot/releases/latest 2>/dev/null | sed -n "s|.*location: https://github.com/nightly-labs/openbot/releases/tag/||p" | tr -d "\r\n");
+      if [ -n "$$TAG" ] && curl -fsSL --retry 3 -o /tmp/seccomp.json https://raw.githubusercontent.com/nightly-labs/openbot/$$TAG/docker/seccomp.json && grep -q "\"defaultAction\"" /tmp/seccomp.json; then
       if cmp -s /tmp/seccomp.json /out/seccomp.json; then
-      echo "$(date -u +%FT%TZ) seccomp current for $TAG";
+      echo "$(date -u +%FT%TZ) seccomp current for $$TAG";
       else
-      cp /tmp/seccomp.json /out/seccomp.json.new
-      && mv /out/seccomp.json.new /out/seccomp.json
-      && echo "$(date -u +%FT%TZ) seccomp updated for $TAG: $(sha256sum /out/seccomp.json)";
+      cp /tmp/seccomp.json /out/seccomp.json.new && mv /out/seccomp.json.new /out/seccomp.json && echo "$(date -u +%FT%TZ) seccomp updated for $$TAG $(sha256sum /out/seccomp.json)";
       fi;
       else
       echo "$(date -u +%FT%TZ) seccomp check failed, will retry";

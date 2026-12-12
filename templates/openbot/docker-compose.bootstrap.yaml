@@ -1,0 +1,30 @@
+# First-deploy bootstrap for Coolify Services (pasted compose).
+#
+# Deploy this file alone once. It only runs the `seccomp` helper, which
+# writes ./seccomp/seccomp.json into the service folder on the host and
+# exits. Then paste the full docker-compose.yaml and deploy again:
+# OpenBot's container creation reads that file from the host, and Coolify
+# Services create containers in parallel instead of waiting for the
+# depends_on helper to finish, so on a truly first deploy the file must
+# already exist. After this one-time step the full file deploys in one go,
+# and seccomp-updater keeps the profile current for later recreations.
+services:
+  seccomp:
+    # One-shot helper: it exits after writing the profile.
+    image: curlimages/curl:8.23.0
+    restart: "no"
+    # The bind mount folder is owned by root; the curl image runs as a normal
+    # user by default and could not write the profile there.
+    user: "0:0"
+    volumes:
+      - ./seccomp:/out
+    command: |
+      sh -c 'set -eu;
+      TAG=$(curl -fsSI https://github.com/nightly-labs/openbot/releases/latest | sed -n "s|.*location: https://github.com/nightly-labs/openbot/releases/tag/||p" | tr -d "\r\n");
+      test -n "$$TAG";
+      echo "latest release $$TAG";
+      curl -fsSL --retry 3 -o /tmp/seccomp.json https://raw.githubusercontent.com/nightly-labs/openbot/$$TAG/docker/seccomp.json;
+      grep -q "\"defaultAction\"" /tmp/seccomp.json;
+      sha256sum /tmp/seccomp.json;
+      cp /tmp/seccomp.json /out/seccomp.json.new;
+      mv /out/seccomp.json.new /out/seccomp.json'
