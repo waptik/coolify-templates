@@ -85,6 +85,12 @@ services:
       - no-new-privileges:true
     # Chromium uses shared memory; the Docker default of 64 MB is too small.
     shm_size: 1g
+    # Hard memory cap so OpenBot cannot take the whole host from other
+    # Coolify services. OpenBot's memory guard reads this limit and queues
+    # turns instead of swapping/OOM-killing. Lower it on small hosts
+    # (for example 4g for text-only work), raise it on large hosts, or
+    # delete the line to let the container use all host memory.
+    mem_limit: 8g
     # OpenBot stops its agents and closes its databases before it exits.
     stop_grace_period: 60s
     volumes:
