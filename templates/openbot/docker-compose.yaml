@@ -10,6 +10,11 @@
 # profile from the host when it creates the container. So the profile has
 # to track the image on its own:
 #
+# - `seccomp/seccomp.json` ships in this repo as the first-deploy baseline.
+#   With "Preserve repository during deployment" on a Git Application the
+#   file is in the deployment directory before any container is created,
+#   so no first-deploy race is possible. Pasted Services use
+#   docker-compose.bootstrap.yaml once instead (see README).
 # - `seccomp` (one-shot) fetches the profile of the latest release before
 #   OpenBot first starts. OpenBot depends on it completing.
 # - `seccomp-updater` then re-checks the latest release every 15 minutes
