@@ -18,11 +18,14 @@ services:
     user: "0:0"
     volumes:
       - ./seccomp:/out
+    environment:
+      # Same pin as the full compose file, so profile and image match.
+      OPENBOT_VERSION: ${OPENBOT_VERSION:-0.88.0}
     command: |
       sh -c 'set -eu;
-      TAG=$(curl -fsSI https://github.com/nightly-labs/openbot/releases/latest | sed -n "s|.*location: https://github.com/nightly-labs/openbot/releases/tag/||p" | tr -d "\r\n");
+      TAG="v$$OPENBOT_VERSION";
       test -n "$$TAG";
-      echo "latest release $$TAG";
+      echo "pinned release $$TAG";
       curl -fsSL --retry 3 -o /tmp/seccomp.json https://raw.githubusercontent.com/nightly-labs/openbot/$$TAG/docker/seccomp.json;
       grep -q "\"defaultAction\"" /tmp/seccomp.json;
       sha256sum /tmp/seccomp.json;
